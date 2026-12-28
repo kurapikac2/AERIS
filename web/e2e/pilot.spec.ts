@@ -1,3 +1,4 @@
+import { checkAudit } from './audit'
 import { test, expect } from '@playwright/test'
 import { randomBytes, createHmac } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -21,10 +22,11 @@ test('two office workflow on a fresh test database', async ({ browser }) => {
   if (!url || !/^http:\/\/127\.0\.0\.1:52(2[0-9])$/.test(url))
     throw Error('Set AERIS_E2E_URL to the isolated test instance')
   mkdirSync(shots, { recursive: true })
-  const a = await browser.newPage({
+  const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     reducedMotion: 'reduce',
   })
+  const a = await context.newPage()
   const b = await browser.newPage({
     viewport: { width: 1280, height: 800 },
     reducedMotion: 'reduce',
@@ -71,6 +73,12 @@ test('two office workflow on a fresh test database', async ({ browser }) => {
   await field(a, 'company').fill('AERIS · QA')
   await field(a, 'name').fill('Азиз')
   await button(a, 'Продолжить').click()
+  await field(a, 'email').fill('wrong')
+  await field(a, 'password').fill('short')
+  await button(a, 'Назад').click()
+  await button(a, 'Продолжить').click()
+  await expect(field(a, 'email')).toBeFocused()
+  await expect(field(a, 'email')).toHaveValue('wrong')
   await field(a, 'email').fill('office-a@example.invalid')
   await field(a, 'password').fill(pass)
   await button(a, 'Создать').click()
@@ -82,7 +90,13 @@ test('two office workflow on a fresh test database', async ({ browser }) => {
   await a.locator('dialog .primary').click()
   const invite = await a.locator('dialog input[readonly]').inputValue()
   await button(a, 'Закрыть').click()
+  const other = await a.context().newPage()
+  await other.goto(invite)
+  await other.getByRole('button', { name: 'Остаться в аккаунте' }).click()
+  await expect(other.locator('.desk')).toBeVisible()
+  await other.close()
   await b.goto(invite)
+  await expect(b.getByLabel('Часовой пояс')).toHaveValue('Asia/Shanghai')
   await button(b, 'Китай').click()
   await b.locator('.switchLang select').selectOption('zh')
   await field(b, 'name').fill('林悦')
@@ -178,8 +192,11 @@ test('two office workflow on a fresh test database', async ({ browser }) => {
   }
   await a.locator('.post .topline button').first().click()
   await button(a, 'Создать задачу').click()
+  const owner = a.locator('dialog select[name=owner]')
+  await expect(owner).toHaveValue('')
+  await owner.selectOption({ label: '林悦' })
   await a.locator('dialog input[type=datetime-local]').fill('2027-01-31T22:30')
-  await expect(a.locator('dialog')).toContainText('01/02/2027, 01:30')
+  await expect(a.locator('dialog')).toContainText(/1 фев.*01:30/)
   await button(a, 'Сохранить').click()
   await expect(b.locator('.tags button')).toHaveCount(1, { timeout: 8000 })
   await button(a, 'Сведения').click()
@@ -249,6 +266,7 @@ test('two office workflow on a fresh test database', async ({ browser }) => {
   await field(a, 'code').fill(currentCode(seed))
   await a.locator('form .primary').click()
   await expect(a.locator('.desk')).toBeVisible()
+  await checkAudit(a, b, url)
   expect(errors).toEqual([])
   await a.close()
   await b.close()

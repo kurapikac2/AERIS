@@ -86,11 +86,32 @@ public class Workflow
             Assert.Equal(1, (await a.GetFromJsonAsync<JsonElement>("/api/" + room)).GetArrayLength());
             Assert.Equal(HttpStatusCode.Conflict, (await b.PostAsJsonAsync("/api/" + path, new { key = "once", text = "different" })).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await other.GetAsync("/api/" + room)).StatusCode);
-            await Post(a, "tasks", new { title = "Report", owner = bid, source = nid, due = "2027-01-31T17:30:00Z" });
+            var window = room + "/window";
+            Assert.Equal(HttpStatusCode.NotFound, (await a.GetAsync("/api/unknown-route")).StatusCode);
+            foreach (var invalidWindow in new object[]
+            {
+                new { anchor = nid, before = 1 },
+                new { anchor = nid, after = 0 },
+                new { before = 1, after = 0 },
+                new { query = new string('x', 501) }
+            })
+                Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsJsonAsync("/api/" + window, invalidWindow)).StatusCode);
+            var anchored = await Post(a, window, new { anchor = nid });
+            Assert.Equal(nid, anchored.GetProperty("notes")[0].GetProperty("id").GetString());
+            Assert.Equal(HttpStatusCode.Forbidden, (await other.PostAsJsonAsync("/api/" + window, new { })).StatusCode);
+            var page = await Post(a, window, new { query = "meeT" });
+            Assert.Equal(nid, page.GetProperty("notes")[0].GetProperty("id").GetString());
+            var version = page.GetProperty("version").GetString();
+            Assert.Equal(HttpStatusCode.NoContent, (await a.PostAsJsonAsync("/api/" + window, new { query = "meeT", version })).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await a.PostAsJsonAsync("/api/tasks", new { title = "Old", owner = bid, source = nid, revision = 2, due = "2027-01-31T17:30:00Z" })).StatusCode);
+            await Post(a, "tasks", new { revision = 1, title = "Report", owner = bid, source = nid, due = "2027-01-31T17:30:00Z" });
             var task = (await a.GetFromJsonAsync<JsonElement>("/api/home")).GetProperty("tasks")[0];
             var taskPath = "tasks/" + task.GetProperty("id").GetString();
             await Post(b, taskPath, new { status = "doing", revision = 1 });
             Assert.Equal(HttpStatusCode.Conflict, (await a.PostAsJsonAsync("/api/" + taskPath, new { status = "done", revision = 1 })).StatusCode);
+            await Post(a, path, new { key = "localized", text = "Запись 414 · O‘zbekiston" });
+            var localized = await Post(b, window, new { query = "запись 414 · o'z" });
+            Assert.Single(localized.GetProperty("notes").EnumerateArray());
             await Post(a, room + "/remove/" + bid, new { });
             Assert.Equal(HttpStatusCode.Forbidden, (await b.GetAsync("/api/" + room)).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await b.PostAsJsonAsync("/api/" + path, new { key = "again", text = "Test" })).StatusCode);

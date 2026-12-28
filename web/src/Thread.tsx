@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   ArrowDown,
   ArrowLeft,
@@ -18,7 +24,7 @@ import {
 } from 'lucide-react'
 import {
   api,
-  normalize,
+  flightTime,
   personName,
   time,
   title,
@@ -29,13 +35,17 @@ import {
 import { Avatar, Clock, Copy, Dialog, Icon, Pick, langList } from './parts'
 import type { Ops } from './Workspace'
 
+const canWrite = (r: Room, user: string) =>
+  r.kind !== 'channel' || r.owner === user
 type Props = Ops & {
   r: Room
   send: (id: string, p: Payload) => Promise<void>
   queue: { payload: Payload; status: string }[]
   drafts: Record<string, string>
 }
-function Bubble(o: Props & { n: Note; answer: () => void }) {
+function Bubble(
+  o: Props & { n: Note; searching: boolean; answer: () => void },
+) {
   const { p, t, h, r, n, answer, run, open } = o
   const [expanded, show] = useState(false),
     [menu, more] = useState(false),
@@ -51,7 +61,7 @@ function Bubble(o: Props & { n: Note; answer: () => void }) {
   const got = r.members.filter(
     (m) => m.person !== h.me.id && m.delivered >= n.seq,
   ).length
-  const quoted = o.notes.find((x) => x.id === n.reply),
+  const quoted = n.quoted,
     task = h.tasks.find((x) => x.source === n.id)
   function act(kind: string) {
     more(false)
@@ -60,9 +70,29 @@ function Bubble(o: Props & { n: Note; answer: () => void }) {
   const name = personName(h, n.author)
   const verify =
     n.important || (!n.phrase && (n.locale === 'uz' || p.target === 'uz'))
-  const extra = expanded || verify
+  const extra = expanded || verify || o.searching
   return (
-    <article className={'post ' + (self ? 'self' : '')} id={n.id} tabIndex={-1}>
+    <article
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        if (e.key === 'Enter')
+          e.currentTarget
+            .querySelector<HTMLButtonElement>('.topline button')
+            ?.click()
+        if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
+          e.preventDefault()
+          const line = e.currentTarget.parentElement
+          const sibling =
+            e.key === 'ArrowUp'
+              ? line?.previousElementSibling
+              : line?.nextElementSibling
+          sibling?.querySelector<HTMLElement>('article')?.focus()
+        }
+      }}
+      className={'post ' + (self ? 'self' : '')}
+      id={n.id}
+      tabIndex={-1}
+    >
       {!self && <Avatar name={name} />}
       <div className="bubble">
         <div className="topline">
@@ -81,16 +111,16 @@ function Bubble(o: Props & { n: Note; answer: () => void }) {
             </span>
           )}
           {!n.removed && (
-            <Icon label={t('more')} onClick={() => more(true)}>
+            <Icon
+              label={t('more') + ' · ' + name + ' · ' + time(n.created, p.zone)}
+              onClick={() => more(true)}
+            >
               <Ellipsis />
             </Icon>
           )}
         </div>
         {quoted && !n.removed && (
-          <button
-            className="quote"
-            onClick={() => document.getElementById(quoted.id)?.focus()}
-          >
+          <button className="quote" onClick={() => o.select(r.id, quoted.id)}>
             {quoted.removed ? t('removed') : quoted.body.slice(0, 90)}
           </button>
         )}
@@ -117,14 +147,14 @@ function Bubble(o: Props & { n: Note; answer: () => void }) {
           <>
             <button
               className="translated"
-              onClick={() => !verify && show(!expanded)}
+              onClick={() => !verify && !o.searching && show(!expanded)}
               aria-expanded={extra}
-              disabled={verify}
+              disabled={verify || o.searching}
             >
               <Languages />
               {t(n.phrase ? 'phrase' : 'translation')} ·{' '}
               {n.locale.toUpperCase()} {verify && <span>{t('verify')}</span>}
-              {!verify && (
+              {!verify && !o.searching && (
                 <>
                   <span>
                     {t(expanded ? 'hide' : 'original')} <ChevronDown />
@@ -183,14 +213,16 @@ function Bubble(o: Props & { n: Note; answer: () => void }) {
       {menu && (
         <Dialog title={t('more')} t={t} close={() => more(false)}>
           <div className="actions">
-            <button
-              onClick={() => {
-                answer()
-                more(false)
-              }}
-            >
-              {t('reply')}
-            </button>
+            {canWrite(r, h.me.id) && (
+              <button
+                onClick={() => {
+                  answer()
+                  more(false)
+                }}
+              >
+                {t('reply')}
+              </button>
+            )}
             <button onClick={() => act('like')}>
               {t('like')}{' '}
               {mark('like').some((x) => x.person === h.me.id) && '✓'}
@@ -265,7 +297,7 @@ export function Thread(o: Props) {
   const [text, write] = useState(drafts[r.id] || ''),
     [reply, quote] = useState<Note>(),
     [flag, mark] = useState(false),
-    [query, search] = useState<string | null>(null),
+    [query, setQuery] = useState<string | null>(null),
     [down, away] = useState(false)
   const log = useRef<HTMLDivElement>(null),
     box = useRef<HTMLTextAreaElement>(null),
@@ -275,54 +307,127 @@ export function Thread(o: Props) {
     start = useRef(r.options.seen),
     init = useRef(true)
   const label = title(h, r),
-    canPost = r.kind !== 'channel' || r.owner === h.me.id
-  const visible = query
-    ? notes.filter(
-        (n) =>
-          normalize(n.body).includes(normalize(query)) ||
-          normalize(n.translation?.text || '').includes(normalize(query)),
-      )
-    : notes
-  const last = notes.at(-1)?.seq || 0
-  function read() {
-    if (
-      last > lastRead.current &&
-      r.options.seen < last &&
-      !query &&
-      bottom.current &&
-      document.visibilityState === 'visible' &&
-      document.hasFocus()
-    ) {
-      lastRead.current = last
-      void api('rooms/' + r.id + '/receipt', { seq: last, read: true }).catch(
-        () => {
-          lastRead.current = 0
-        },
-      )
+    canPost = canWrite(r, h.me.id)
+  const visible = notes
+  const searchTimer = useRef<number | undefined>(undefined)
+  const position = useRef<'top' | 'bottom' | null>(null)
+  useLayoutEffect(() => {
+    if (o.history.version && o.resetQuery) {
+      clearTimeout(searchTimer.current)
+      setQuery(null)
+      position.current = null
     }
+  }, [o.resetQuery])
+  const last = notes.at(-1)?.seq || 0
+  const atTail = !o.history.newer && r.last === last
+  function move(
+    direction: 'top' | 'bottom',
+    cursor: Parameters<Ops['navigate']>[0],
+  ) {
+    position.current = direction
+    o.navigate(cursor)
+  }
+  function search(value: string | null) {
+    clearTimeout(searchTimer.current)
+    setQuery(value)
+    if (value === null) move('bottom', {})
+    else
+      searchTimer.current = window.setTimeout(
+        () => move('top', { query: value.trim() }),
+        200,
+      )
+  }
+  useEffect(
+    () => () => {
+      clearTimeout(searchTimer.current)
+    },
+    [],
+  )
+  useEffect(() => {
+    if (innerWidth < 680)
+      document
+        .querySelector<HTMLElement>('.mobileBack')
+        ?.focus({ preventScroll: true })
+  }, [])
+  function read() {
+    const el = log.current
+    const tail = el?.querySelector<HTMLElement>(
+      '.line:last-of-type .post .body',
+    )
+    if (
+      !el ||
+      !tail ||
+      !atTail ||
+      last <= lastRead.current ||
+      r.options.seen >= last ||
+      query !== null ||
+      o.loading ||
+      !bottom.current ||
+      document.querySelector('dialog[open]') ||
+      document.visibilityState !== 'visible' ||
+      !document.hasFocus()
+    )
+      return
+    const box = el.getBoundingClientRect(),
+      rect = tail.getBoundingClientRect()
+    if (rect.top >= box.bottom || rect.bottom <= box.top || rect.height === 0)
+      return
+    lastRead.current = last
+    void api('rooms/' + r.id + '/receipt', { seq: last, read: true }).catch(
+      () => {
+        lastRead.current = 0
+      },
+    )
   }
   useLayoutEffect(() => {
     const el = log.current!
-    if (
+    if (o.loading) return
+    if (position.current) {
+      el.scrollTop = position.current === 'bottom' ? el.scrollHeight : 0
+      position.current = null
+    } else if (
       notes.length &&
       init.current &&
-      start.current > 0 &&
-      last > start.current
+      last > start.current &&
+      (start.current > 0 || o.history.newer)
     ) {
       el.querySelector('.unread')?.scrollIntoView({ block: 'start' })
-      bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 30
-    } else if (bottom.current && !query) el.scrollTop = el.scrollHeight
+    } else if (bottom.current && query === null) el.scrollTop = el.scrollHeight
+    bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24
+    away(!bottom.current)
     if (notes.length) init.current = false
-    read()
-  }, [notes, queue.length, query])
+    const frame = requestAnimationFrame(read)
+    return () => cancelAnimationFrame(frame)
+  }, [notes, queue.length, o.loading, r.last])
+  const checkVisible = useEffectEvent(read)
   useEffect(() => {
-    window.addEventListener('focus', read)
-    document.addEventListener('visibilitychange', read)
-    return () => {
-      window.removeEventListener('focus', read)
-      document.removeEventListener('visibilitychange', read)
+    // React can remove the dialog in the same commit that restores focus.
+    // Keep one observer alive across commits and check after layout settles.
+    let frame = 0
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(checkVisible)
     }
-  })
+    const observer = new MutationObserver((changes) => {
+      if (changes.some((change) => change.target instanceof HTMLDialogElement))
+        schedule()
+    })
+    observer.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['open'],
+    })
+    document.addEventListener('focusin', schedule)
+    window.addEventListener('focus', schedule)
+    document.addEventListener('visibilitychange', schedule)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      document.removeEventListener('focusin', schedule)
+      window.removeEventListener('focus', schedule)
+      document.removeEventListener('visibilitychange', schedule)
+    }
+  }, [])
   useEffect(() => {
     if (!h.translation || r.options.mode !== 'auto') return
     const pending = notes.filter(
@@ -349,12 +454,14 @@ export function Thread(o: Props) {
     if (box.current) {
       box.current.style.height = 'auto'
       box.current.style.height = box.current.scrollHeight + 'px'
+      if (bottom.current && log.current && query === null)
+        log.current.scrollTop = log.current.scrollHeight
     }
   }, [text])
   function transmit() {
     if (!text.trim()) return
     bottom.current = true
-    search(null)
+    if (query !== null || o.history.newer) search(null)
     void send(r.id, {
       key: crypto.randomUUID(),
       text,
@@ -392,6 +499,7 @@ export function Thread(o: Props) {
     req.onload = () => {
       if (req.status === 200) {
         bottom.current = true
+        if (query !== null || o.history.newer) search(null)
         void o.refresh()
       } else {
         o.fail(req.status === 400 ? 'format' : 'notSaved')
@@ -404,7 +512,7 @@ export function Thread(o: Props) {
     failed(undefined)
     req.send(data)
   }
-  const pinned = notes.findLast((n) => n.pinned)
+  const pinned = o.pins[0]
   return (
     <section className="conversation">
       <header className="row glass roomHeader">
@@ -418,13 +526,21 @@ export function Thread(o: Props) {
         <button className="who" onClick={() => open({ kind: 'details' })}>
           <Avatar name={label} />
           <div>
-            <h2>{label}</h2>
+            <h2>
+              {label}
+              {r.route && ' · ' + r.route.replace('-', ' → ')}
+            </h2>
+            {r.departure && (
+              <span className="depart">
+                {flightTime(r.departure, p.zone, p.language)}
+              </span>
+            )}
             <Clock t={t} />
           </div>
         </button>
         <Icon
           label={t('search')}
-          onClick={() => search(query === null ? '' : null)}
+          onClick={() => (query === null ? setQuery('') : search(null))}
         >
           <Search />
         </Icon>
@@ -437,6 +553,7 @@ export function Thread(o: Props) {
           <input
             aria-label={t('search')}
             placeholder={t('search')}
+            maxLength={500}
             autoFocus
             value={query}
             onChange={(e) => search(e.target.value)}
@@ -447,17 +564,27 @@ export function Thread(o: Props) {
         </div>
       ) : (
         pinned && (
-          <button
-            className="banner"
-            onClick={() => document.getElementById(pinned.id)?.focus()}
-          >
+          <button className="banner" onClick={() => o.select(r.id, pinned.id)}>
             <Pin />
             {pinned.body.slice(0, 50)}
           </button>
         )
       )}
+      {canPost && (
+        <button className="skip" onClick={() => box.current?.focus()}>
+          {t('toInput')}
+        </button>
+      )}
       <div
         className="log"
+        tabIndex={0}
+        aria-busy={o.loading}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && e.key === 'ArrowDown') {
+            e.preventDefault()
+            log.current?.querySelector<HTMLElement>('.post')?.focus()
+          }
+        }}
         ref={log}
         role="log"
         aria-live="polite"
@@ -468,7 +595,23 @@ export function Thread(o: Props) {
           read()
         }}
       >
-        {!visible.length && !queue.length ? (
+        {o.history.older && (
+          <button
+            className="pageLink"
+            disabled={o.loading}
+            onClick={() =>
+              move('bottom', { before: visible[0]?.seq, query: query?.trim() })
+            }
+          >
+            {t('earlier')}
+          </button>
+        )}
+        {o.loading && !visible.length && (
+          <div className="empty">
+            <span className="spinner" role="status" />
+          </div>
+        )}
+        {!o.loading && !visible.length && !queue.length ? (
           <div className="empty">
             <Send />
             {t(query ? 'none' : 'first')}
@@ -487,7 +630,7 @@ export function Thread(o: Props) {
                     : date}
                 </div>
               )}
-              {start.current > 0 &&
+              {(start.current > 0 || o.history.newer) &&
                 n.seq === start.current + 1 &&
                 n.author !== h.me.id && (
                   <div className="unread">{t('unread')}</div>
@@ -495,6 +638,7 @@ export function Thread(o: Props) {
               <Bubble
                 {...o}
                 n={n}
+                searching={!!query?.trim()}
                 answer={() => {
                   quote(n)
                   setTimeout(() => box.current?.focus(), 0)
@@ -503,6 +647,15 @@ export function Thread(o: Props) {
             </div>
           )
         })}
+        {o.history.newer && (
+          <button
+            className="pageLink"
+            disabled={o.loading}
+            onClick={() => move('top', { after: last, query: query?.trim() })}
+          >
+            {t('later')}
+          </button>
+        )}
         {queue.map((x) => (
           <div key={x.payload.key} className="post self">
             <div className="bubble">
@@ -517,13 +670,25 @@ export function Thread(o: Props) {
           </div>
         ))}
       </div>
-      {down && (
+      {(down || o.history.newer) && query === null && (
         <button
           className="down"
-          onClick={() => (log.current!.scrollTop = log.current!.scrollHeight)}
+          aria-label={
+            t('toLatest') +
+            (r.last > r.options.seen ? ' · ' + (r.last - r.options.seen) : '')
+          }
+          onClick={() => {
+            if (o.history.newer) move('bottom', {})
+            else {
+              log.current!.scrollTop = log.current!.scrollHeight
+              away(false)
+              bottom.current = true
+            }
+            log.current?.focus({ preventScroll: true })
+          }}
         >
           <ArrowDown />
-          {Math.max(0, last - r.options.seen) || ''}
+          {Math.max(0, r.last - r.options.seen) || ''}
         </button>
       )}
       {canPost ? (
@@ -531,8 +696,10 @@ export function Thread(o: Props) {
           {reply && (
             <div className="row reply">
               <span>
-                {notes.find((n) => n.id === reply.id)?.body.slice(0, 70) ||
-                  t('removed')}
+                {(notes.find((n) => n.id === reply.id) ?? reply).body.slice(
+                  0,
+                  70,
+                ) || t('removed')}
               </span>
               <Icon label={t('close')} onClick={() => quote(undefined)}>
                 <X />

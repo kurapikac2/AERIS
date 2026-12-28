@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, LogOut, ShieldCheck, UserRoundX } from 'lucide-react'
-import { api, iso, personName, time, title, type Pref } from './api'
+import { api, iso, localDate, personName, time, title, type Pref } from './api'
 import {
   Avatar,
   Copy,
@@ -50,6 +50,19 @@ export function Panel(o: Ops & { popup: Popup }) {
   const opts = (keys: string[]) => keys.map((k) => [k, t(k)])
   const peer = h.people.find((a) => a.id === person),
     eligible = h.people.filter((a) => a.id !== h.me.id && a.active)
+  const live = o.notes.find((note) => note.id === n?.id)
+  const stale =
+    kind === 'addTask' &&
+    (!live || live.removed || live.revision !== n?.revision)
+  const translation = n?.phrase || n?.translation?.text
+  const [customTitle, editTitle] = useState<string>()
+  const [useTranslation, translateTitle] = useState(
+    Boolean(translation && r?.options.mode !== 'off'),
+  )
+  const initialTitle = ((useTranslation && translation) || n?.body || '').slice(
+    0,
+    140,
+  )
   function cancel() {
     if (kind === 'prefs') set(before)
     close()
@@ -116,8 +129,15 @@ export function Panel(o: Ops & { popup: Popup }) {
           text: fields.text,
           revision: n!.revision,
         })
-      if (kind === 'addTask')
-        await api('tasks', { ...fields, due: iso(date, zone), source: n!.id })
+      if (kind === 'addTask') {
+        if (stale) return
+        await api('tasks', {
+          ...fields,
+          due: iso(date, zone),
+          source: n!.id,
+          revision: n!.revision,
+        })
+      }
       if (kind === 'shift' && r)
         await api('rooms/' + r.id + '/handover', {
           ...fields,
@@ -152,18 +172,31 @@ export function Panel(o: Ops & { popup: Popup }) {
       </label>
       <Pick label={t('zone')} value={zone} list={zones} change={zoneSet} />
       {date && (
-        <small>
-          {[uz, sky].map((z) => (
-            <div key={z}>
-              {t(z === uz ? 'tas' : 'pek')} · {time(iso(date, zone), z, true)}
-            </div>
-          ))}
-        </small>
+        <div className="timePair" aria-live="polite">
+          {[uz, sky].map((z) => {
+            const instant = iso(date, zone)
+            const day = (tz: string) =>
+              new Intl.DateTimeFormat('sv-SE', { timeZone: tz }).format(
+                new Date(instant),
+              )
+            return (
+              <div key={z}>
+                <span>{t(z === uz ? 'tas' : 'pek')}</span>
+                <strong>
+                  {localDate(instant, z, p.language)} · {time(instant, z)}
+                </strong>
+                {day(zone) !== day(z) && (
+                  <small>{t(day(zone) < day(z) ? 'nextDay' : 'prevDay')}</small>
+                )}
+              </div>
+            )
+          })}
+        </div>
       )}
     </>
   )
   const btn = (
-    <button disabled={busy} className="primary">
+    <button disabled={busy || stale} className="primary">
       {t(
         kind === 'new' || kind === 'flight'
           ? 'create'
@@ -488,18 +521,53 @@ export function Panel(o: Ops & { popup: Popup }) {
               <input
                 required
                 name="title"
-                defaultValue={n.body.slice(0, 140)}
+                value={customTitle ?? (stale ? '' : initialTitle)}
+                onChange={(e) => editTitle(e.target.value)}
                 maxLength={160}
               />
             </label>
+            {stale ? (
+              <p role="alert">
+                {t(live?.removed ? 'deletedSource' : 'changedSource')}
+              </p>
+            ) : (
+              translation && (
+                <div className="filters">
+                  {[false, true].map((use) => (
+                    <button
+                      key={String(use)}
+                      type="button"
+                      aria-pressed={
+                        customTitle === undefined && use === useTranslation
+                      }
+                      onClick={() => {
+                        editTitle(undefined)
+                        translateTitle(use)
+                      }}
+                    >
+                      {t(use ? 'useTranslation' : 'useOriginal')}
+                    </button>
+                  ))}
+                </div>
+              )
+            )}
             <label>
               {t('owner')}
-              <select name="owner">
-                {r.members.map((m) => (
-                  <option key={m.person} value={m.person}>
-                    {personName(h, m.person)}
-                  </option>
-                ))}
+              <select name="owner" required defaultValue="">
+                <option disabled value="">
+                  {t('chooseOwner')}
+                </option>
+                {r.members
+                  .filter((m) =>
+                    h.people.some(
+                      (person) => person.id === m.person && person.active,
+                    ),
+                  )
+                  .map((m) => (
+                    <option key={m.person} value={m.person}>
+                      {personName(h, m.person)}
+                    </option>
+                  ))}
               </select>
             </label>
             {slot}
@@ -722,17 +790,15 @@ export function Panel(o: Ops & { popup: Popup }) {
                 {t('leave')}
               </button>
             )}
-            {o.notes
-              .filter((n) => n.pinned)
-              .map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  onClick={() => select(r.id, n.id)}
-                >
-                  {t('pinned')} · {n.body.slice(0, 40)}
-                </button>
-              ))}
+            {o.pins.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => select(r.id, n.id)}
+              >
+                {t('pinned')} · {n.body.slice(0, 40)}
+              </button>
+            ))}
           </>
         )}
         {error && <div role="alert">{t(error)}</div>}

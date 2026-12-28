@@ -5,7 +5,33 @@ export const languages = {
   en: 'English',
 }
 export type Lang = keyof typeof languages
-const rows = `signup|Создать пространство|Ish joyini yaratish|创建工作区|Create workspace
+const rows = `stay|Остаться в аккаунте|Hisobda qolish|留在当前账号|Stay signed in
+switchUser|Выйти и принять приглашение|Chiqish va taklifni qabul qilish|退出并接受邀请|Sign out and accept
+signedAs|Вы вошли как|Hisobingiz|当前账号|Signed in as
+switchHint|Для другого сотрудника откройте ссылку в приватном окне или выйдите из этого аккаунта.|Boshqa xodim uchun havolani maxfiy oynada oching yoki hisobdan chiqing.|请使用隐私窗口打开邀请链接，或退出当前账号。|For another colleague, open the link in a private window or sign out.
+chooseOwner|Выберите ответственного|Mas’ulni tanlang|选择负责人|Choose an assignee
+changedSource|Источник изменён. Откройте задачу заново из обновлённого сообщения.|Manba o‘zgardi. Yangilangan xabardan qayta oching.|原消息已更改，请重新创建任务。|The source changed. Start again from the updated message.
+deletedSource|Сообщение удалено. Создать задачу нельзя.|Xabar o‘chirildi. Vazifa yaratib bo‘lmaydi.|原消息已删除，无法创建任务。|Source removed. Task creation is unavailable.
+useOriginal|Из оригинала|Asl nusxadan|使用原文|Use original
+useTranslation|Из перевода|Tarjimadan|使用译文|Use translation
+nextDay|следующий день|keyingi kun|次日|next day
+prevDay|предыдущий день|avvalgi kun|前一天|previous day
+toLatest|К последним сообщениям|Oxirgi xabarlarga|最新消息|Jump to latest
+toInput|К полю сообщения|Xabar yozishga|跳到输入框|Skip to composer
+earlier|Предыдущие сообщения|Avvalgi xabarlar|更早的消息|Earlier messages
+later|Следующие сообщения|Keyingi xabarlar|后续消息|Later messages
+allRead|Всё прочитано|Hammasi o‘qilgan|全部已读|All caught up
+allChats|Все чаты|Barcha suhbatlar|全部对话|All chats
+clearSearch|Очистить поиск|Qidiruvni tozalash|清除搜索|Clear search
+newFlight|Создать рейс|Reys yaratish|创建航班|Create flight
+pickFlight|Выберите рейс|Reysni tanlang|选择航班|Choose a flight
+noFlights|Пока нет рейсов|Reyslar yo‘q|暂无航班|No flights yet
+flightHint|Сверьте дату и время вылета перед открытием чата.|Suhbatdan oldin sana va vaqtni tekshiring.|打开对话前请核对起飞日期和时间。|Check the departure date and time before opening a chat.
+waitFlight|Здесь появятся рейсы, в которые вас добавят.|Sizga tegishli reyslar shu yerda ko‘rinadi.|已加入的航班会显示在这里。|Flights you join will appear here.
+taskHint|Откройте меню сообщения и выберите «Создать задачу».|Xabar menyusidan «Vazifa yaratish»ni tanlang.|在消息菜单中选择创建任务。|Open a message menu and choose Create task.
+peopleHint|Выберите коллегу, чтобы открыть профиль.|Profil uchun hamkasbni tanlang.|选择同事查看资料。|Select a colleague to see their profile.
+checkMail|Проверьте формат почты.|Pochta manzilini tekshiring.|检查邮箱格式。|Check the email format.
+signup|Создать пространство|Ish joyini yaratish|创建工作区|Create workspace
 start|Объедините офисы авиакомпании для общения на разных языках.|Aviakompaniya ofislarini bitta chatda birlashtiring.|在同一个聊天空间连接各地办公室。|Bring your airline offices into one conversation.
 join|Принять приглашение|Taklifni qabul qilish|接受邀请|Accept invitation
 login|Войти в AERIS|AERIS tizimiga kirish|登录 AERIS|Sign in to AERIS

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowLeft,
@@ -14,10 +14,21 @@ import {
 import '@fontsource-variable/inter'
 import { api, type Pref, type Home } from './api'
 import { localize } from './locale'
-import { Countries, Logo, Landscape, Tools, Icon, Clock, uz } from './parts'
+import {
+  Countries,
+  Logo,
+  Landscape,
+  Tools,
+  Icon,
+  Clock,
+  uz,
+  sky,
+  Pick,
+} from './parts'
 import { Workspace } from './Workspace'
 import './design.css'
 import './chat.css'
+import './finish.css'
 
 const defaults: Pref = {
   theme: 'uz',
@@ -27,7 +38,9 @@ const defaults: Pref = {
   target: 'ru',
   zone: uz,
 }
-const token = new URLSearchParams(location.hash.slice(1)).get('invite')
+const invitation = () =>
+  new URLSearchParams(location.hash.slice(1)).get('invite')
+
 function App() {
   const [p, set] = useState<Pref>(
     () => JSON.parse(localStorage.getItem('aeris.look') || 'null') || defaults,
@@ -38,6 +51,10 @@ function App() {
     [err, error] = useState(''),
     [show, see] = useState(false),
     [mfa, ask] = useState(false)
+  const [account, setAccount] = useState('')
+  const [invalidMail, mailError] = useState(false)
+  const navigating = useRef(false)
+  const token = invitation()
   const t = localize(p.language)
   useEffect(() => {
     const el = document.documentElement
@@ -61,19 +78,39 @@ function App() {
     try {
       const s = await api<{ signed: boolean; first: boolean }>('start')
       if (s.signed) {
-        if (token) history.replaceState(null, '', location.pathname)
         const h = await api<Home>('home')
         const { theme, tone, language, target, solid, zone } = h.me
         set({ theme, tone, language, target, solid, zone })
-        choose('work')
-      } else choose(token ? 'join' : s.first ? 'signup' : 'login')
-    } catch {
+        setAccount(h.me.email)
+        choose(invitation() ? 'switchUser' : 'work')
+      } else if (invitation()) {
+        const { office } = await api<{ office: string }>('auth/office', {
+          token: invitation(),
+        })
+        set((prev) => ({ ...prev, zone: office === 'cn' ? sky : uz }))
+        choose('join')
+      } else choose(s.first ? 'signup' : 'login')
+    } catch (e) {
+      error((e as Error).message)
       choose('retry')
     }
   }
   useEffect(() => {
-    start()
+    void start()
+    const navigate = () => {
+      if (invitation()) location.reload()
+    }
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
   }, [])
+  useEffect(() => {
+    if (mode === 'signup' && navigating.current) {
+      const field = step === 2 ? '[name=email]' : '[name=company]'
+      document.querySelector<HTMLInputElement>(field)?.focus()
+      navigating.current = false
+    }
+    if (mfa) document.querySelector<HTMLInputElement>('[name=code]')?.focus()
+  }, [step, mode, mfa])
   const first = mode === 'signup' && step === 1,
     register = mode !== 'login'
   return (
@@ -92,9 +129,58 @@ function App() {
           {mode === 'loading' ? (
             <div className="spinner" role="status" />
           ) : mode === 'retry' ? (
-            <button onClick={start} className="primary">
-              {t('retry')}
-            </button>
+            <section className="glass auth">
+              <p role="alert">{t(err)}</p>
+              <button onClick={start} className="primary">
+                {t('retry')}
+              </button>
+              {token && (
+                <button
+                  onClick={() => {
+                    history.replaceState(null, '', location.pathname)
+                    location.reload()
+                  }}
+                >
+                  {t('back')}
+                </button>
+              )}
+            </section>
+          ) : mode === 'switchUser' ? (
+            <section className="glass auth switchUser">
+              <h1>{t('join')}</h1>
+              <p>
+                {t('signedAs')} <strong>{account}</strong>
+              </p>
+              <p>{t('switchHint')}</p>
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => {
+                  history.replaceState(null, '', location.pathname)
+                  choose('work')
+                }}
+              >
+                {t('stay')}
+              </button>
+              <button
+                className="soft"
+                disabled={busy}
+                onClick={async () => {
+                  wait(true)
+                  try {
+                    await api('logout/self', {})
+                    await start()
+                  } catch (e) {
+                    error((e as Error).message)
+                  } finally {
+                    wait(false)
+                  }
+                }}
+              >
+                {t('switchUser')}
+              </button>
+              {err && <p role="alert">{t(err)}</p>}
+            </section>
           ) : (
             <section className="glass auth">
               {mode === 'signup' && (
@@ -103,6 +189,7 @@ function App() {
                     <Icon
                       label={t('back')}
                       onClick={() => {
+                        navigating.current = true
                         go(1)
                         error('')
                       }}
@@ -127,6 +214,7 @@ function App() {
                   if (busy) return
                   error('')
                   if (first) {
+                    navigating.current = true
                     go(2)
                     return
                   }
@@ -184,12 +272,22 @@ function App() {
                       <Mail />
                       <input
                         name="email"
+                        disabled={first}
+                        onInvalid={() => mailError(true)}
+                        onInput={() => mailError(false)}
+                        aria-invalid={invalidMail}
+                        aria-describedby={invalidMail ? 'mailError' : undefined}
                         type="email"
                         maxLength={200}
                         required={!first}
                         autoComplete="username"
                       />
                     </div>
+                    {invalidMail && (
+                      <span id="mailError" role="alert">
+                        {t('checkMail')}
+                      </span>
+                    )}
                   </label>
                   <label>
                     {t('passwordLabel')}
@@ -198,6 +296,7 @@ function App() {
                       <input
                         type={show ? 'text' : 'password'}
                         name="password"
+                        disabled={first}
                         maxLength={200}
                         required={!first}
                         minLength={register ? 12 : 1}
@@ -214,6 +313,18 @@ function App() {
                       </Icon>
                     </div>
                   </label>
+                  {register && (
+                    <Pick
+                      label={t('zone')}
+                      value={p.zone}
+                      change={(zone) => set({ ...p, zone })}
+                      list={[
+                        [uz, t('tas') + ' · UTC+5'],
+                        [sky, t('pek') + ' · UTC+8'],
+                        ['UTC', 'UTC'],
+                      ]}
+                    />
+                  )}
                   {mfa && (
                     <label>
                       {t('factor')}

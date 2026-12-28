@@ -96,7 +96,7 @@ api.AddEndpointFilter(async (ctx, next) =>
 {
     var c = ctx.HttpContext;
     var db = c.RequestServices.GetRequiredService<Store>();
-    var read = c.Request.Method == "GET";
+    var read = c.Request.Method == "GET" || c.GetEndpoint()?.Metadata.GetMetadata<History.ReadOnly>() != null;
     await using var tx = await db.Database.BeginTransactionAsync(read ? System.Data.IsolationLevel.RepeatableRead : System.Data.IsolationLevel.ReadCommitted);
     var me = c.Me();
     if (!read) await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({me.Org}))");
@@ -110,6 +110,7 @@ api.AddEndpointFilter(async (ctx, next) =>
 });
 api.MapAccount();
 api.MapMessenger();
+app.MapFallback("/api/{**path}", () => Results.NotFound());
 app.MapFallbackToFile("index.html");
 app.Run();
 public partial class Program { }

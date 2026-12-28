@@ -47,6 +47,7 @@ export type Note = {
   removed: boolean
   pinned: boolean
   important: boolean
+  quoted?: { id: string; body: string; removed: boolean }
   reply?: string
   marks: { person: string; kind: string }[]
   phrase?: string
@@ -121,13 +122,22 @@ export const title = (h: Home, r: Room) =>
   r.kind === 'direct'
     ? personName(h, r.members.find((m) => m.person !== h.me.id)!.person)
     : r.title
+const clocks = new Map<string, Intl.DateTimeFormat>()
 export function time(date: Date | string, zone: string, withDate = false) {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: zone,
-    hour: '2-digit',
-    minute: '2-digit',
-    ...(withDate ? { day: '2-digit', month: '2-digit', year: 'numeric' } : {}),
-  }).format(new Date(date))
+  const key = zone + (withDate ? '/date' : '/time')
+  let formatter = clocks.get(key)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-GB', {
+      timeZone: zone,
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(withDate
+        ? { day: '2-digit', month: '2-digit', year: 'numeric' }
+        : {}),
+    })
+    clocks.set(key, formatter)
+  }
+  return formatter.format(new Date(date))
 }
 export const iso = (value: string, zone: string) =>
   new Date(
@@ -138,4 +148,37 @@ export const iso = (value: string, zone: string) =>
   ).toISOString()
 export function normalize(s: string) {
   return s.toLowerCase().replace(/[ʻ’‘ʼ']/g, "'")
+}
+
+export type Cursor = {
+  before?: number
+  after?: number
+  anchor?: string
+  query?: string
+}
+export type HistoryPage = {
+  notes: Note[]
+  pins: { id: string; body: string }[]
+  older: boolean
+  newer: boolean
+  version: string
+}
+export const zoneCode = (zone: string) =>
+  zone === 'Asia/Tashkent' ? 'TAS' : zone === 'Asia/Shanghai' ? 'PEK' : 'UTC'
+export function localDate(date: string, zone: string, language: Lang) {
+  return new Intl.DateTimeFormat(language, {
+    timeZone: zone,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(date))
+}
+export function flightTime(date: string, zone: string, language: Lang) {
+  return (
+    localDate(date, zone, language) +
+    ' · ' +
+    time(date, zone) +
+    ' ' +
+    zoneCode(zone)
+  )
 }

@@ -5,7 +5,6 @@ import {
   LogLevel,
 } from '@microsoft/signalr'
 import {
-  ArrowRight,
   CheckSquare2,
   ChevronRight,
   MessagesSquare,
@@ -21,6 +20,9 @@ import {
 import {
   api,
   normalize,
+  flightTime,
+  type Cursor,
+  type HistoryPage,
   personName,
   time,
   title,
@@ -39,6 +41,11 @@ export type Ops = ThemeProps & {
   h: Home
   room?: Room
   notes: Note[]
+  pins: HistoryPage['pins']
+  history: HistoryPage
+  resetQuery: number
+  navigate: (cursor: Cursor) => void
+  loading: boolean
   refresh: () => Promise<void>
   open: (x: Popup) => void
   close: () => void
@@ -53,10 +60,18 @@ const tabs = [
   ['tasks', CheckSquare2],
   ['people', Users],
 ] as const
+const emptyHistory: HistoryPage = {
+  notes: [],
+  pins: [],
+  older: false,
+  newer: false,
+  version: '',
+}
 export function Workspace(props: ThemeProps) {
   const { p, t } = props
   const [h, home] = useState<Home>(),
-    [notes, setNotes] = useState<Note[]>([]),
+    [history, showHistory] = useState(emptyHistory),
+    [loading, setLoading] = useState(false),
     [active, change] = useState(''),
     [tab, page] = useState('chats'),
     [q, search] = useState(''),
@@ -64,6 +79,7 @@ export function Workspace(props: ThemeProps) {
     [popup, modal] = useState<Popup>(),
     [err, fail] = useState(''),
     [away, offline] = useState(false)
+  const [resetQuery, resetThread] = useState(0)
   const [queue, update] = useState<Queue[]>([])
   const [notice, notify] = useState<string>()
   const previous = useRef<Home | undefined>(undefined)
@@ -73,14 +89,43 @@ export function Workspace(props: ThemeProps) {
     target = useRef(''),
     drafts = useRef<Record<string, string>>({})
   const inflight = useRef(new Set<string>())
+  const notes = history.notes
+  const request = useRef<Cursor & { version?: string }>({})
+  const trigger = useRef<HTMLElement | null>(null)
+  function navigate(cursor: Cursor) {
+    request.current = { ...cursor }
+    setLoading(true)
+    void refresh()
+  }
   function select(id: string, anchor = '') {
-    if (key.current !== id) setNotes([])
+    const prior = key.current
+    const room = previous.current?.rooms.find((x) => x.id === id)
+    const seen = room?.options.seen ?? 0
+    const fromUnread = room && room.last - seen > 48
+    request.current = anchor
+      ? { anchor }
+      : fromUnread
+        ? { after: Math.max(0, seen - 3) }
+        : {}
+    if (prior !== id) showHistory(emptyHistory)
+    setLoading(!!id)
+    if (!prior && id) trigger.current = document.activeElement as HTMLElement
+    if (!id && prior)
+      requestAnimationFrame(() => {
+        const el = trigger.current
+        const fallback =
+          document.querySelector<HTMLElement>('.items .item') ??
+          document.querySelector<HTMLElement>('.inbox input')
+        ;(el?.isConnected && el.offsetWidth ? el : fallback)?.focus({
+          preventScroll: true,
+        })
+      })
     key.current = id
     target.current = anchor
+    if (id && prior === id) resetThread((count) => count + 1)
     change(id)
     modal(undefined)
     void refresh()
-    if (anchor && document.getElementById(anchor)) jump(anchor)
   }
   async function refresh() {
     if (running.current) {
@@ -117,14 +162,32 @@ export function Workspace(props: ThemeProps) {
             select('')
             continue
           }
-          const latest = await api<Note[]>('rooms/' + id)
-          if (id === key.current) setNotes(latest)
+          const cursor = request.current
+          const latest = await api<HistoryPage | undefined>(
+            'rooms/' + id + '/window',
+            cursor,
+          )
+          if (id === key.current && cursor === request.current) {
+            if (latest) {
+              cursor.version = latest.version
+              // Rejoin the live tail after navigating through an older window.
+              if (
+                !latest.newer &&
+                !cursor.query &&
+                latest.notes.length === 48
+              ) {
+                request.current = { version: latest.version }
+              }
+              showHistory(latest)
+            }
+            setLoading(false)
+          }
         }
       } while (again.current)
     } catch (e) {
       const msg = (e as Error).message
       if (msg === 'denied') {
-        setNotes([])
+        showHistory(emptyHistory)
         modal(undefined)
         change('')
         key.current = ''
@@ -133,6 +196,8 @@ export function Workspace(props: ThemeProps) {
       else fail(msg)
     } finally {
       running.current = false
+      if (again.current) void refresh()
+      else setLoading(false)
     }
   }
   async function run(path: string, b: object = {}) {
@@ -234,8 +299,8 @@ export function Workspace(props: ThemeProps) {
     }
   }
   useEffect(() => {
-    if (target.current) jump(target.current)
-  }, [notes])
+    if (!loading && target.current) jump(target.current)
+  }, [notes, loading])
   if (!h)
     return (
       <main className="loading">
@@ -257,6 +322,11 @@ export function Workspace(props: ThemeProps) {
     h,
     room,
     notes,
+    history,
+    pins: history.pins,
+    navigate,
+    loading,
+    resetQuery,
     refresh,
     open,
     close,
@@ -265,14 +335,26 @@ export function Workspace(props: ThemeProps) {
     fail,
   }
   const matches = (s: string) => normalize(s).includes(normalize(q.trim()))
+  const roomMatches = (r: Room) => {
+    if (!q.trim()) return true
+    const fields = [title(h, r), r.route, r.latest?.body]
+    if (r.departure) {
+      const numeric = time(r.departure, p.zone, true).slice(0, 10)
+      fields.push(
+        numeric,
+        flightTime(r.departure, p.zone, p.language),
+        numeric.replaceAll('/', '.'),
+        numeric.split('/').reverse().join('-'),
+      )
+    }
+    return matches(fields.join(' '))
+  }
   const rooms = h.rooms
     .filter(
       (r) =>
         (tab !== 'flights' || r.kind === 'flight') &&
         (!unread || r.last > r.options.seen) &&
-        matches(
-          title(h, r) + ' ' + (r.route || '') + ' ' + (r.latest?.body || ''),
-        ),
+        roomMatches(r),
     )
     .sort(
       (a, b) =>
@@ -287,15 +369,48 @@ export function Workspace(props: ThemeProps) {
       tab === 'flights'
         ? h.me.role !== 'staff'
         : tab !== 'tasks' && (tab !== 'people' || canInvite)
-  const create = () =>
-    open({
-      kind:
-        tab === 'people' || (!people.length && canInvite)
-          ? 'inviteBtn'
-          : tab === 'flights'
-            ? 'flight'
-            : 'new',
-    })
+  const needsInvite = !people.length && canInvite
+  const createKind =
+    tab === 'people' || needsInvite
+      ? 'inviteBtn'
+      : tab === 'flights'
+        ? 'flight'
+        : 'new'
+  const create = () => open({ kind: createKind })
+  const primary = createKind === 'flight' ? 'newFlight' : createKind
+  const hasFlights = h.rooms.some((x) => x.kind === 'flight')
+  const heading =
+    tab === 'flights'
+      ? hasFlights
+        ? 'pickFlight'
+        : 'noFlights'
+      : tab === 'chats'
+        ? needsInvite
+          ? 'welcome'
+          : 'choose'
+        : tab
+  const hint =
+    tab === 'flights'
+      ? needsInvite
+        ? 'welcomeText'
+        : hasFlights || canCreate
+          ? 'flightHint'
+          : 'waitFlight'
+      : tab === 'tasks'
+        ? 'taskHint'
+        : tab === 'people'
+          ? 'peopleHint'
+          : needsInvite
+            ? 'welcomeText'
+            : ''
+  const HeroIcon = tabs.find(([k]) => k === tab)![1]
+  const showAction = canCreate && (people.length > 0 || canInvite)
+  const mainAction = showAction && (
+    <button className="primary" onClick={create}>
+      {createKind === 'inviteBtn' ? <UserPlus /> : <Plus />}
+      {t(primary)}
+    </button>
+  )
   const choose = (x: string) => {
     page(x)
     filter(false)
@@ -347,27 +462,51 @@ export function Workspace(props: ThemeProps) {
         : rooms.map((r) => {
             const count = r.last - r.options.seen,
               name = title(h, r)
+            const depart = r.departure
             return (
               <button
-                className="item"
+                className={depart ? 'item flightRow' : 'item'}
                 key={r.id}
                 aria-current={r.id === active}
                 onClick={() => select(r.id)}
               >
-                <Avatar name={name} />
+                {depart ? (
+                  <div className="flightDate" aria-hidden="true">
+                    <small>
+                      {new Intl.DateTimeFormat(p.language, {
+                        timeZone: p.zone,
+                        month: 'short',
+                      }).format(new Date(depart))}
+                    </small>
+                    {time(depart, p.zone, true).slice(0, 2)}
+                  </div>
+                ) : (
+                  <Avatar name={name} />
+                )}
                 <span>
-                  <strong>{name}</strong>
-                  <small>
-                    {r.route ? r.route + ' · ' : ''}
-                    {r.latest
-                      ? r.latest.removed
-                        ? t('removed')
-                        : r.latest.body
-                      : t(r.kind)}
-                  </small>
+                  <strong>
+                    {name}
+                    {depart && (
+                      <span className="route">
+                        {' '}
+                        · {r.route?.replace('-', ' → ')}
+                      </span>
+                    )}
+                  </strong>
+                  {depart ? (
+                    <small>{flightTime(depart, p.zone, p.language)}</small>
+                  ) : (
+                    <small>
+                      {r.latest
+                        ? r.latest.removed
+                          ? t('removed')
+                          : r.latest.body
+                        : t(r.kind)}
+                    </small>
+                  )}
                 </span>
                 <div className="meta">
-                  {time(r.latest?.created || r.created, p.zone)}
+                  {!depart && time(r.latest?.created || r.created, p.zone)}
                   {count > 0 && r.latest?.author !== h.me.id ? (
                     <b>{count}</b>
                   ) : r.options.pinned ? (
@@ -408,19 +547,9 @@ export function Workspace(props: ThemeProps) {
             <small>{h.company}</small>
             <h1>{t(tab)}</h1>
           </div>
-          {canCreate && (
-            <Icon
-              label={t(
-                tab === 'people'
-                  ? 'inviteBtn'
-                  : tab === 'flights'
-                    ? 'flight'
-                    : 'new',
-              )}
-              className="soft"
-              onClick={create}
-            >
-              {tab === 'people' ? <UserPlus /> : <SquarePen />}
+          {showAction && (
+            <Icon label={t(createKind)} className="soft" onClick={create}>
+              {createKind === 'inviteBtn' ? <UserPlus /> : <SquarePen />}
             </Icon>
           )}
         </div>
@@ -458,10 +587,7 @@ export function Workspace(props: ThemeProps) {
                 className="item"
                 key={s.id}
                 onClick={() => {
-                  change(s.roomId)
-                  key.current = s.roomId
-                  setNotes([])
-                  void refresh()
+                  select(s.roomId)
                   open({ kind: 'shifts' })
                 }}
               >
@@ -476,8 +602,32 @@ export function Workspace(props: ThemeProps) {
             items
           ) : tab === 'tasks' && h.shifts.length ? null : (
             <div className="empty">
-              <MessagesSquare />
-              {t(q ? 'none' : 'empty')}
+              <HeroIcon />
+              <strong>
+                {t(
+                  q
+                    ? 'none'
+                    : unread
+                      ? 'allRead'
+                      : tab === 'flights'
+                        ? 'noFlights'
+                        : 'empty',
+                )}
+              </strong>
+              {q ? (
+                <button className="soft" onClick={() => search('')}>
+                  {t('clearSearch')}
+                </button>
+              ) : unread ? (
+                <button className="soft" onClick={() => filter(false)}>
+                  {t('allChats')}
+                </button>
+              ) : (
+                <div className="smallPrompt">
+                  {hint && <p>{t(hint)}</p>}
+                  {mainAction}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -503,23 +653,14 @@ export function Workspace(props: ThemeProps) {
             <Clock t={t} />
           </div>
           <div className="hub">
-            <span className="seal">
-              <Plane />
-            </span>
-            <h1>{t(people.length ? 'choose' : 'welcome')}</h1>
-            <p>{!people.length && canInvite ? t('welcomeText') : h.company}</p>
-            {(people.length > 0 || canInvite) && (
-              <button
-                className="primary"
-                onClick={() =>
-                  open({ kind: people.length ? 'new' : 'inviteBtn' })
-                }
-              >
-                {people.length ? <Plus /> : <UserPlus />}
-                {t(people.length ? 'new' : 'inviteBtn')}
-                <ArrowRight />
-              </button>
-            )}
+            <div className="routeMark" aria-hidden="true">
+              <i />
+              <HeroIcon />
+              <i />
+            </div>
+            <h1>{t(heading)}</h1>
+            <p>{hint ? t(hint) : h.company}</p>
+            {mainAction}
           </div>
           <span />
         </section>
@@ -533,7 +674,9 @@ export function Workspace(props: ThemeProps) {
             }}
           >
             <MessagesSquare />
-            {title(h, alertRoom)}
+            {title(h, alertRoom)}{' '}
+            {alertRoom.departure &&
+              flightTime(alertRoom.departure, p.zone, p.language)}
           </button>
           <Icon label={t('close')} onClick={() => notify(undefined)}>
             <X />

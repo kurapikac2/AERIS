@@ -386,7 +386,7 @@ input[type='checkbox'] {
   opacity: 0.22;
 }
 .steps .icon {
-  width: 36px;
+  width: 44px;
   margin: -9px 0 -9px -8px;
 }
 .toolWrap,
@@ -425,8 +425,13 @@ input[type='checkbox'] {
   font-weight: 600;
 }
 .entry .clock {
-  color: white;
-  text-shadow: 0 1px 4px #102940aa;
+  color: var(--ink);
+  border-radius: 19px;
+  border: 1px solid var(--edge);
+  background: var(--flat);
+  padding: 9px 18px;
+  min-height: 54px;
+  box-shadow: var(--shadow);
   font-size: 14px;
 }
 .entry .clock b {
@@ -515,7 +520,7 @@ input[type='checkbox'] {
     gap: 1px;
   }
   .tools .icon {
-    width: 41px;
+    width: 44px;
   }
   .switchLang {
     gap: 3px;

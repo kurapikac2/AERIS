@@ -48,7 +48,7 @@
   display: none;
 }
 .rail button:not(.icon) {
-  font-size: 10px;
+  font-size: 12px;
   width: 100%;
   min-height: 63px;
   padding: 4px;
@@ -169,8 +169,7 @@
   border-radius: 0;
   min-height: 64px;
 }
-.avatar,
-.seal {
+.avatar {
   display: grid;
   place-items: center;
   flex: none;
@@ -227,21 +226,6 @@
 .hub .primary {
   padding: 0 21px;
   margin-top: 10px;
-}
-.seal {
-  width: 80px;
-  height: 80px;
-  border: 1px solid var(--edge);
-  border-radius: 26px;
-  background: var(--paper);
-  color: var(--accent);
-  box-shadow: var(--shadow);
-  margin-bottom: 7px;
-}
-.seal svg {
-  width: 39px;
-  height: 39px;
-  stroke-width: 1.5;
 }
 .empty {
   height: 100%;
@@ -507,7 +491,7 @@
 .composer textarea {
   flex: 1;
   min-height: 44px;
-  max-height: 144px;
+  max-height: min(144px, 24dvh);
   padding: 10px 2px;
   line-height: 24px;
   background: none;
@@ -523,10 +507,18 @@
 .reply {
   padding: 0 12px;
 }
-.down,
+.conversation .down {
+  position: static;
+  flex: none;
+  min-height: 44px;
+  min-width: 48px;
+  margin: 3px auto 7px;
+  color: var(--accent);
+  border-radius: 24px;
+  box-shadow: 0 2px 8px #08223918;
+  background: var(--paper);
+}
 .notice {
-  position: absolute;
-  bottom: 106px;
   align-self: center;
   z-index: 3;
   box-shadow: var(--shadow);
@@ -601,7 +593,7 @@ dialog .icon:hover {
     gap: 9px;
   }
   .rail button:not(.icon) {
-    font-size: 10px;
+    font-size: 11px;
     padding: 1px;
   }
 }
@@ -697,7 +689,7 @@ dialog .icon:hover {
     font-size: 16px;
   }
   .who .clock {
-    font-size: 10px;
+    font-size: 12px;
     gap: 0 6px;
   }
   .post .avatar {
@@ -750,7 +742,7 @@ dialog .icon:hover {
     padding: 0 7px;
   }
   .tools .icon {
-    width: 40px;
+    width: 44px;
   }
   .bubble .translated {
     font-size: 12px;

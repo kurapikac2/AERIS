@@ -9,6 +9,7 @@ using System.ComponentModel.DataAnnotations;
 public sealed record Register(string? Company, string Name, string Email, string Password, string? Token, Preferences Settings);
 public sealed record Credentials(string Email, string Password, string? Code);
 public sealed record Preferences(string Theme, string Tone, string Language, string Target, bool Solid, string Zone);
+public sealed record InvitationLookup(string Token);
 public sealed record Invite(string Email, string Role, string Office);
 public sealed record RoleInput(string Role);
 public sealed record CodeInput(string Code);
@@ -40,6 +41,13 @@ public static class Accounts
     {
         app.MapGet("/api/start", async (Store db, HttpContext c, ITranslationProvider provider) =>
             new { first = !await db.Companies.AnyAsync(), signed = c.User.Identity?.IsAuthenticated == true, translation = provider.Available });
+        app.MapPost("/api/auth/office", async (InvitationLookup request, Store db) =>
+        {
+            var hash = Hash(request.Token.Clean(200));
+            var office = await db.Invitations.Where(i => i.Hash == hash && i.Expires > DateTime.UtcNow)
+                .Select(i => i.Office).SingleOrDefaultAsync() ?? throw new Fault("invite", 403);
+            return new { office };
+        });
         app.MapPost("/api/auth/register", async (Register r, Store db, UserManager<Employee> users, HttpContext c) =>
         {
             await using var tx = await db.Database.BeginTransactionAsync();

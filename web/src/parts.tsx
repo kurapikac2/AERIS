@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -86,7 +87,8 @@ export function Clock({ t }: { t: T }) {
     <div className="clock">
       {[uz, sky].map((z) => (
         <span key={z}>
-          {t(z === uz ? 'tas' : 'pek')} <b>{time(d, z, next)}</b>
+          {t(z === uz ? 'tas' : 'pek')} <b>{time(d, z)}</b>
+          {next && z === sky && <sup aria-label={t('nextDay')}> +1</sup>}
         </span>
       ))}
     </div>
@@ -177,10 +179,15 @@ export function Dialog({
   children: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = ref.current!
+    const trigger = document.activeElement
     d.showModal()
-    return () => d.close()
+    return () => {
+      d.close()
+      if (trigger instanceof HTMLElement && trigger.isConnected)
+        trigger.focus({ preventScroll: true })
+    }
   }, [])
   return (
     <dialog

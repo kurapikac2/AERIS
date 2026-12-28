@@ -7,7 +7,7 @@ public sealed record CreateRoom(string Kind, string? Title, string[] People, str
 public sealed record Send(string Key, string Text, string? Reply, bool Important, string? Locale);
 public sealed record Update(string Kind, string? Text, int Revision, string? Source);
 public sealed record Receipt(long Seq, bool Read);
-public sealed record NewTask(string Source, string Owner, string Title, DateTime Due);
+public sealed record NewTask(string Source, string Owner, string Title, DateTime Due, int Revision);
 public sealed record SetTask(string Status, int Revision);
 public sealed record Term(string Original, string Value, string Source, string Target);
 
@@ -19,6 +19,7 @@ public static class Messenger
         api.MapGet("/home", Home);
         api.MapPost("/rooms", Create);
         api.MapGet("/rooms/{id}", Read);
+        api.MapPost("/rooms/{id}/window", History.Load).WithMetadata(new History.ReadOnly());
         api.MapPost("/rooms/{id}/messages", Post);
         api.MapPost("/notes/{id}", Act);
         api.MapPost("/rooms/{id}/receipt", async (string id, Receipt r, HttpContext c, Store db) =>
@@ -51,6 +52,7 @@ public static class Messenger
         {
             var e = c.Me(); var n = await db.Notes.SingleOrDefaultAsync(n => n.Id == t.Source && !n.Removed) ?? throw new Fault("denied", 403);
             await db.Access(e, n.RoomId);
+            if (t.Revision != n.Revision) throw new Fault("conflict", 409);
             if (!await db.Members.AnyAsync(m => m.RoomId == n.RoomId && m.Person == t.Owner && db.Users.Any(u => u.Id == m.Person && u.Active))
               || t.Due.Kind != DateTimeKind.Utc) throw new Fault("invalid");
             if (await db.Tasks.AnyAsync(a => a.Source == t.Source)) throw new Fault("conflict", 409);
@@ -148,7 +150,12 @@ public static class Messenger
     static async Task<object> Read(string id, HttpContext c, Store db)
     {
         var e = c.Me(); await db.Access(e, id);
-        var notes = await db.Notes.Where(n => n.RoomId == id).OrderBy(n => n.Seq).Select(n => new
+        return await Project(db.Notes.Where(n => n.RoomId == id), db, e);
+    }
+
+    internal static async Task<object> Project(IQueryable<Note> query, Store db, Employee e)
+    {
+        var notes = await query.OrderBy(n => n.Seq).Select(n => new
         {
             n.Id,
             n.Seq,
@@ -156,6 +163,8 @@ public static class Messenger
             n.Created,
             n.Body,
             n.Reply,
+            quoted = db.Notes.Where(q => q.RoomId == n.RoomId && q.Id == n.Reply)
+                .Select(q => new { q.Id, q.Removed, body = q.Body.Substring(0, 90) }).FirstOrDefault(),
             n.Important,
             n.Pinned,
             n.Removed,

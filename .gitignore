@@ -19,8 +19,6 @@ src/Aeris.Api/wwwroot/
 *.dump
 artifacts/
 playwright-report/
-
-artifacts/
 __pycache__/
 .venv/
 test-results/
