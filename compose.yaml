@@ -1,0 +1,24 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: aeris
+      POSTGRES_PASSWORD: ${AERIS_DB_PASSWORD:?Set AERIS_DB_PASSWORD}
+    volumes:
+      - aeris_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U postgres -d aeris"]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:5218:8080"
+    environment:
+      ConnectionStrings__Aeris: Host=postgres;Database=aeris;Username=postgres;Password=${AERIS_DB_PASSWORD:?Set AERIS_DB_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+volumes:
+  aeris_pg:
